@@ -1,0 +1,73 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: documind-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_dev_only_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-documind}
+    volumes:
+      - documind_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-documind}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [documind]
+
+  qdrant:
+    image: qdrant/qdrant:v1.15.5
+    container_name: documind-qdrant
+    restart: unless-stopped
+    volumes:
+      - documind_qdrant_data:/qdrant/storage
+    networks: [documind]
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: documind-backend
+    restart: unless-stopped
+    env_file:
+      - ./.env.local
+    environment:
+      QDRANT_URL: http://qdrant:6333
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-local_dev_only_change_me}@postgres:5432/${POSTGRES_DB:-documind}
+      UPLOAD_DIR: /app/uploads
+    volumes:
+      - documind_uploads:/app/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    expose: ["8000"]
+    networks: [documind]
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: /api
+    container_name: documind-frontend
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    depends_on:
+      - backend
+    networks: [documind]
+
+volumes:
+  documind_postgres_data:
+  documind_qdrant_data:
+  documind_uploads:
+
+networks:
+  documind:
+    name: documind-local-network
